@@ -23,6 +23,7 @@
       offroad: false,
       color: opts.color,
       name: opts.name,
+      number: opts.number || '',
       trackIndex: opts.trackIndex || 0,
       lap: 1,
       progress: 0,
@@ -30,14 +31,41 @@
       finishTime: 0,
       topSpeed: opts.topSpeed || TOP_SPEED,
       lateral: 0,
+      // Arcade dials: drift charges boost, SHIFT spends it; drafting a
+      // rival gives a visible slipstream bonus; three spins wreck the car.
+      boost: 0, // 0..1, charged by drifting
+      boostTime: 0, // seconds of boost left once spent
+      boosting: false,
+      slipstream: false,
+      slipTarget: null,
+      spinsLeft: 3,
+      spinning: false,
+      spinUntil: 0,
     };
   }
 
   // One fixed-timestep step. `ctl` is { steer: -1..1, throttle, brake, drift }.
   // Returns events: { bumped, scraped, drifted } for sound + particles.
   function stepCar(car, ctl, dt, track) {
-    var events = { bumped: false, scraped: false, drifted: false };
+    var events = { bumped: false, scraped: false, drifted: false, boosted: false };
     var wasSpeed = car.speed;
+
+    // Boost: SHIFT spends the meter (needs at least 0.2 charged). While
+    // boosting, top speed rises 35%; the meter drains as it burns.
+    if (ctl.boost && car.boostTime <= 0 && car.boost >= 0.2) {
+      car.boostTime = 1.2;
+      car.boost = Math.max(0, car.boost - 0.2);
+      events.boosted = true;
+    }
+    if (car.boostTime > 0) {
+      car.boostTime -= dt;
+      car.boost = Math.max(0, car.boost - 0.45 * dt);
+      if (car.boostTime <= 0) car.boostTime = 0;
+    }
+    car.boosting = car.boostTime > 0;
+    // Slipstream is a visible +8% top-speed bonus while drafting a rival;
+    // there is no hidden rubber-band anywhere in the field.
+    var effTop = car.topSpeed * (car.boosting ? 1.35 : 1) * (car.slipstream ? 1.08 : 1);
 
     if (ctl.throttle) {
       car.speed += ACCEL * dt;
@@ -47,7 +75,7 @@
     } else {
       car.speed -= car.speed * DRAG * dt;
     }
-    if (car.speed > car.topSpeed) car.speed = car.topSpeed;
+    if (car.speed > effTop) car.speed = effTop;
     if (car.speed < -REVERSE_TOP) car.speed = -REVERSE_TOP;
     if (!ctl.throttle && !ctl.brake && Math.abs(car.speed) < 4) car.speed = 0;
 
@@ -77,6 +105,8 @@
     if (car.drifting) {
       slide = ctl.steer * 90 * dt;
       events.drifted = true;
+      // Drifting charges the boost meter — slide to earn it.
+      car.boost = Math.min(1, car.boost + 0.32 * dt);
     }
 
     var forward = car.speed * dt;

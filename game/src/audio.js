@@ -131,6 +131,30 @@
     osc.stop(t0 + 0.25);
   };
 
+  // Rising sweep when the boost meter is spent.
+  SoundEngine.prototype.boostWhoosh = function () {
+    if (!this.ctx || this.muted) return;
+    var ctx = this.ctx;
+    var t0 = ctx.currentTime;
+    var osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(180, t0);
+    osc.frequency.exponentialRampToValueAtTime(920, t0 + 0.4);
+    var gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.22, t0);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.45);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t0);
+    osc.stop(t0 + 0.5);
+  };
+
+  // Two-note chime when the boost meter fills.
+  SoundEngine.prototype.boostReady = function () {
+    this.blip(880, 0.12, 'sine', 0.18);
+    this.blip(1318, 0.2, 'sine', 0.16, 0.09);
+  };
+
   SoundEngine.prototype.countdownBeep = function (final) {
     this.blip(final ? 880 : 440, final ? 0.5 : 0.16, 'square', 0.16);
   };

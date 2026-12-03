@@ -49,8 +49,17 @@
       placeOnTrack(game, game.player, Math.floor(total * 0.42), -8);
       game.player.speed = 600;
       game.player.drifting = true;
+      // Boost meter mid-fill: charged by drifting, not spent yet.
+      game.player.boost = 0.55;
       game.rivals.forEach(function (r, i) {
-        placeOnTrack(game, r, Math.floor(total * 0.42) + (i - 1) * 14, (i - 1) * 26);
+        if (i === 0) {
+          // Vex sits on our line just ahead: the draft is visible.
+          placeOnTrack(game, r, Math.floor(total * 0.42) + 10, -8);
+          game.player.slipstream = true;
+          game.player.slipTarget = r;
+        } else {
+          placeOnTrack(game, r, Math.floor(total * 0.42) + (i - 2) * 16, (i - 1) * 26);
+        }
         r.speed = 560 + i * 12;
         r.lap = 3;
       });
@@ -65,6 +74,7 @@
       game.player.lap = 5;
       placeOnTrack(game, game.player, (start - 26 + total) % total, 0);
       game.player.speed = 580;
+      game.player.boost = 0.4;
       game.rivals.forEach(function (r, i) {
         placeOnTrack(game, r, (start - 70 - i * 22 + total) % total, (i - 1) * 24);
         r.speed = 540;

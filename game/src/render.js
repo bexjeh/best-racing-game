@@ -12,6 +12,19 @@
     this.ctx = ctx;
     this.trees = [];
     this.patches = [];
+    this.posts = [];
+    this.chevrons = [];
+    // Deterministic speed-line seeds: the streaks keep the same layout
+    // every frame and only flow along the direction of travel.
+    this.streaks = [];
+    var s = 1234567;
+    for (var i = 0; i < 28; i++) {
+      s = (s * 1103515245 + 12345) & 0x7fffffff;
+      var a = (s / 0x7fffffff) * Math.PI * 2;
+      s = (s * 1103515245 + 12345) & 0x7fffffff;
+      var r = 0.42 + (s / 0x7fffffff) * 0.58;
+      this.streaks.push({ angle: a, radius: r });
+    }
   }
 
   Renderer.prototype.seedDecorations = function (track, rng) {
@@ -34,6 +47,30 @@
         r: rng.range(40, 130),
         light: rng.chance(0.5),
       });
+    }
+    // Roadside reference geometry: striped posts just outside both edges
+    // every few samples, and amber chevrons on corner entries. In a still
+    // frame they are the ruler the eye reads speed against.
+    this.posts = [];
+    this.chevrons = [];
+    var tpts = track.points;
+    var tn = tpts.length;
+    for (var k = 0; k < tn; k += 9) {
+      var tpt = tpts[k];
+      var tnx = -Math.sin(tpt.angle);
+      var tny = Math.cos(tpt.angle);
+      var off = track.roadHalf + 24;
+      this.posts.push({ x: tpt.x + tnx * off, y: tpt.y + tny * off, angle: tpt.angle, red: (Math.floor(k / 9) % 2) === 0 });
+      this.posts.push({ x: tpt.x - tnx * off, y: tpt.y - tny * off, angle: tpt.angle, red: (Math.floor(k / 9) % 2) === 1 });
+    }
+    var lastChevron = -100;
+    for (var c = 0; c < tn; c++) {
+      if (c - lastChevron < 26) continue;
+      if (global.EmberTrack.curvatureAhead(track, c, 200) > 0.7) {
+        var cp = tpts[c];
+        this.chevrons.push({ x: cp.x, y: cp.y, angle: cp.angle });
+        lastChevron = c;
+      }
     }
   };
 
@@ -89,6 +126,7 @@
     }
 
     this.drawStartLine(game);
+    this.drawRoadside(game);
     this.drawGrandstand(game);
     this.drawObstacles(game);
     this.drawTrees(game);
@@ -119,8 +157,66 @@
     // Cars, rivals first so the player draws on top.
     for (var r = 0; r < game.rivals.length; r++) this.drawCar(game.rivals[r]);
     this.drawCar(game.player);
+    this.drawDraftWake(game);
 
     ctx.restore();
+  };
+
+  // Striped roadside posts and corner-entry chevrons.
+  Renderer.prototype.drawRoadside = function (game) {
+    var ctx = this.ctx;
+    for (var i = 0; i < this.posts.length; i++) {
+      var post = this.posts[i];
+      ctx.save();
+      ctx.translate(post.x, post.y);
+      ctx.rotate(post.angle);
+      ctx.fillStyle = post.red ? '#d8232a' : '#f5f5f0';
+      ctx.fillRect(-4, -11, 8, 22);
+      ctx.fillStyle = '#22252a';
+      ctx.fillRect(-4, 8, 8, 4);
+      ctx.restore();
+    }
+    // Corner-entry chevrons, amber, pointing along the road.
+    ctx.strokeStyle = 'rgba(255,176,32,0.9)';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (var c = 0; c < this.chevrons.length; c++) {
+      var ch = this.chevrons[c];
+      ctx.save();
+      ctx.translate(ch.x, ch.y);
+      ctx.rotate(ch.angle);
+      for (var k = -1; k <= 1; k++) {
+        var ox = k * 26;
+        ctx.beginPath();
+        ctx.moveTo(ox - 8, -14);
+        ctx.lineTo(ox + 8, 0);
+        ctx.lineTo(ox - 8, 14);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  };
+
+  // Pale wake streaming off the rival being drafted: slipstream you can see.
+  Renderer.prototype.drawDraftWake = function (game) {
+    var p = game.player;
+    if (!p.slipstream || !p.slipTarget) return;
+    var ctx = this.ctx;
+    var t = p.slipTarget;
+    var dx = Math.cos(t.angle);
+    var dy = Math.sin(t.angle);
+    ctx.strokeStyle = 'rgba(191,227,255,0.55)';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    for (var i = -1; i <= 1; i++) {
+      var bx = t.x - dx * 30 + -dy * i * 14;
+      var by = t.y - dy * 30 + dx * i * 14;
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx - dx * 44, by - dy * 44);
+      ctx.stroke();
+    }
   };
 
   Renderer.prototype.strokeEdge = function (edge, color, width) {
@@ -304,21 +400,35 @@
   // ---- HUD, overlays and screens (drawn in screen space) ----
 
   Renderer.prototype.drawSpeedLines = function (game) {
-    if (game.player.speed < 470 || game.phase !== 'racing') return;
+    if (Math.abs(game.player.speed) < 300 || game.phase !== 'racing') return;
     var ctx = this.ctx;
-    var intensity = Math.min(1, (game.player.speed - 470) / 170);
-    ctx.strokeStyle = 'rgba(255,255,255,' + (0.28 * intensity).toFixed(3) + ')';
-    ctx.lineWidth = 2;
-    for (var i = 0; i < 12; i++) {
-      var edge = i % 4;
-      var x, y, dx, dy;
-      if (edge === 0) { x = Math.random() * VIEW_W; y = -10; dx = 0; dy = 46; }
-      else if (edge === 1) { x = Math.random() * VIEW_W; y = VIEW_H + 10; dx = 0; dy = -46; }
-      else if (edge === 2) { x = -10; y = Math.random() * VIEW_H; dx = 46; dy = 0; }
-      else { x = VIEW_W + 10; y = Math.random() * VIEW_H; dx = -46; dy = 0; }
+    var p = game.player;
+    var intensity = Math.min(1, (Math.abs(p.speed) - 300) / 340);
+    var cx = VIEW_W / 2;
+    var cy = VIEW_H / 2;
+    // Streaks stream past the car along its direction of travel: the
+    // screen-space heading is the world heading (the camera never
+    // rotates), so the lines radiate outward from the car and read as
+    // speed even in a single frozen frame.
+    var dx = Math.cos(p.angle);
+    var dy = Math.sin(p.angle);
+    var t = (performance.now() % 900) / 900; // slow flow cycle
+    var count = Math.round(12 + 20 * intensity);
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    for (var i = 0; i < count; i++) {
+      var s = this.streaks[i % this.streaks.length];
+      var base = 150 + s.radius * 300;
+      var along = ((s.radius * 7 + t) % 1) * 130;
+      var px = Math.cos(s.angle);
+      var py = Math.sin(s.angle);
+      var x = cx + px * base + dx * along;
+      var y = cy + py * base + dy * along;
+      var len = 24 + 72 * intensity;
+      ctx.strokeStyle = 'rgba(255,255,255,' + (0.14 + 0.3 * intensity).toFixed(3) + ')';
       ctx.beginPath();
       ctx.moveTo(x, y);
-      ctx.lineTo(x + dx, y + dy);
+      ctx.lineTo(x + dx * len, y + dy * len);
       ctx.stroke();
     }
   };
@@ -379,6 +489,19 @@
     ctx.font = 'bold 13px Arial';
     ctx.fillText(game.phaseName(), 32, 74);
 
+    // Spins left: three lives. A dot goes dark on every spin.
+    this.panel(16, 96, 150, 30, 0.72);
+    ctx.fillStyle = '#9fb0c3';
+    ctx.font = 'bold 12px Arial';
+    ctx.textAlign = 'left';
+    ctx.fillText('SPINS', 32, 116);
+    for (var s = 0; s < 3; s++) {
+      ctx.fillStyle = s < p.spinsLeft ? '#ffb020' : 'rgba(255,255,255,0.2)';
+      ctx.beginPath();
+      ctx.arc(96 + s * 22, 112, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // Position (top-centre).
     this.panel(VIEW_W / 2 - 105, 14, 210, 74, 0.72);
     ctx.fillStyle = '#ffb020';
@@ -401,7 +524,7 @@
     ctx.fillStyle = '#9fb0c3';
     ctx.font = 'bold 12px Arial';
     ctx.textAlign = 'left';
-    ctx.fillText(p.offroad ? 'OFF TRACK!' : (p.drifting ? 'DRIFT!' : 'EMBER RIDGE GP'), VIEW_W - 250, 78);
+    ctx.fillText(p.boosting ? 'BOOST!' : (p.offroad ? 'OFF TRACK!' : (p.drifting ? 'DRIFT!' : 'EMBER RIDGE GP')), VIEW_W - 250, 78);
 
     // Speed bar under the speed panel.
     var ratio = Math.min(1, Math.abs(p.speed) / global.EmberPhysics.TOP_SPEED);
@@ -409,6 +532,31 @@
     ctx.fillRect(VIEW_W - 250, 94, 234, 8);
     ctx.fillStyle = ratio > 0.85 ? '#ff5030' : '#ffb020';
     ctx.fillRect(VIEW_W - 250, 94, 234 * ratio, 8);
+
+    // Boost meter: drift charges it, SHIFT spends it. Full meter reads READY.
+    ctx.fillStyle = '#9fb0c3';
+    ctx.font = 'bold 12px Arial';
+    ctx.textAlign = 'left';
+    ctx.fillText('BOOST · SHIFT', VIEW_W - 250, 120);
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.fillRect(VIEW_W - 250, 126, 234, 10);
+    var boostFull = p.boost >= 1;
+    ctx.fillStyle = (p.boosting || boostFull) ? '#37d67a' : '#ffb020';
+    ctx.fillRect(VIEW_W - 250, 126, 234 * Math.max(0, Math.min(1, p.boost)), 10);
+    if (boostFull && !p.boosting) {
+      ctx.fillStyle = '#37d67a';
+      ctx.font = 'bold 12px Arial';
+      ctx.textAlign = 'right';
+      ctx.fillText('READY', VIEW_W - 16, 120);
+    }
+
+    // Slipstream: legible catch-up — the bonus is printed, not hidden.
+    if (p.slipstream) {
+      ctx.fillStyle = '#7dd3fc';
+      ctx.font = 'bold 14px Arial';
+      ctx.textAlign = 'left';
+      ctx.fillText('SLIPSTREAM  +8 km/h', VIEW_W - 250, 156);
+    }
 
     // Times (bottom-left).
     this.panel(16, VIEW_H - 92, 300, 78, 0.72);
@@ -498,7 +646,7 @@
     ctx.fillText(label, VIEW_W / 2, 200);
     ctx.font = 'bold 22px Arial';
     ctx.fillStyle = '#fff';
-    ctx.fillText('Hold UP / W to launch — first to 5 laps wins', VIEW_W / 2, 306);
+    ctx.fillText('Hold UP / W to launch — SPACE drifts, SHIFT spends boost', VIEW_W / 2, 306);
   };
 
   Renderer.prototype.drawMenu = function (game) {
@@ -514,8 +662,8 @@
     ctx.fillText('5 laps. 3 rivals. One ridge. No brakes on the downhill.', VIEW_W / 2, 268);
     ctx.font = '19px Arial';
     ctx.fillStyle = '#c8d4e2';
-    ctx.fillText('Arrow keys / WASD to drive  ·  SPACE to drift  ·  R to restart', VIEW_W / 2, 312);
-    ctx.fillText('Brake early for the hairpin. The ridge punishes late braking.', VIEW_W / 2, 342);
+    ctx.fillText('Arrow keys / WASD to drive  ·  SPACE to drift  ·  SHIFT for boost', VIEW_W / 2, 312);
+    ctx.fillText('Draft a rival for slipstream. Three spins on the tyre walls and you are wrecked.', VIEW_W / 2, 342);
     game.ui.startButton = { x: VIEW_W / 2 - 150, y: 392, w: 300, h: 72 };
     var b = game.ui.startButton;
     ctx.fillStyle = '#e8590c';
@@ -542,10 +690,12 @@
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffb020';
     ctx.font = 'bold 44px Arial';
-    ctx.fillText(game.position === 1 ? 'YOU WIN THE RIDGE!' : 'RACE COMPLETE', cx, 182);
+    ctx.fillText(game.wrecked ? 'WRECKED ON THE RIDGE' : (game.position === 1 ? 'YOU WIN THE RIDGE!' : 'RACE COMPLETE'), cx, 182);
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 30px Arial';
-    ctx.fillText('Finished ' + game.positionText() + '  ·  ' + game.formatTime(game.totalTime()), cx, 236);
+    ctx.fillText(game.wrecked
+      ? 'Three spins — the ridge wins this one  ·  ' + game.formatTime(game.totalTime())
+      : 'Finished ' + game.positionText() + '  ·  ' + game.formatTime(game.totalTime()), cx, 236);
     ctx.font = 'bold 20px Arial';
     ctx.fillStyle = '#c8d4e2';
     ctx.fillText('Best lap  ' + game.formatTime(game.bestLapTime()), cx, 276);

@@ -150,6 +150,10 @@
     this.standings = [];
     this.bannerUntil = 0;
     this.shake = 0;
+    this.wrecked = false;
+    this._boostFull = false;
+    this._wasBoosting = false;
+    this.camera.zoom = 0.92;
     this.updateCamera(1);
   };
 
@@ -247,6 +251,12 @@
     var k = 1 - Math.exp(-4.5 * dt);
     this.camera.x += (tx - this.camera.x) * k;
     this.camera.y += (ty - this.camera.y) * k;
+    // FOV stretch: the camera pulls back as speed rises, so a still frame
+    // at 300 km/h reads wider and faster than one at 100 km/h. Boost
+    // kicks it a touch further. Smooth-lerped like the position.
+    var speedRatio = Math.min(1, Math.abs(p.speed) / 640);
+    var targetZoom = 0.92 - 0.14 * speedRatio - (p.boosting ? 0.03 : 0);
+    this.camera.zoom += (targetZoom - this.camera.zoom) * (1 - Math.exp(-3 * dt));
     if (this.shake > 0) {
       this.camera.x += (Math.random() - 0.5) * this.shake;
       this.camera.y += (Math.random() - 0.5) * this.shake;
@@ -283,12 +293,45 @@
     }
   };
 
+  // Boost flames streaming from the exhaust while the meter burns.
+  Game.prototype.spawnFlames = function (car) {
+    for (var i = 0; i < 3; i++) {
+      this.particles.push({
+        x: car.x - Math.cos(car.angle) * 24 + (Math.random() - 0.5) * 12,
+        y: car.y - Math.sin(car.angle) * 24 + (Math.random() - 0.5) * 12,
+        vx: -Math.cos(car.angle) * 60 + (Math.random() - 0.5) * 40,
+        vy: -Math.sin(car.angle) * 60 + (Math.random() - 0.5) * 40,
+        size: 3 + Math.random() * 5,
+        life: 0.25 + Math.random() * 0.2,
+        color: Math.random() < 0.5 ? '#ff9f1a' : '#ffd23e',
+      });
+    }
+  };
+
+  // Pale streaks in the gap between the player and the rival being drafted.
+  Game.prototype.spawnDraft = function (car) {
+    var t = car.slipTarget;
+    if (!t) return;
+    this.particles.push({
+      x: (car.x + t.x) / 2 + (Math.random() - 0.5) * 24,
+      y: (car.y + t.y) / 2 + (Math.random() - 0.5) * 24,
+      vx: -Math.cos(car.angle) * 120,
+      vy: -Math.sin(car.angle) * 120,
+      size: 2 + Math.random() * 3,
+      life: 0.3,
+      color: '#bfe3ff',
+    });
+  };
+
   Game.prototype.playerControl = function (now) {
     if (this.autopilot) {
-      return global.EmberAI.drive(this.player, this.track, {
+      var ctl = global.EmberAI.drive(this.player, this.track, {
         lookAhead: 170, lateral: 0, avoid: this.activeTyres(),
         traffic: this.rivals,
       });
+      // Autopilot spends a full meter on the straights, like a player would.
+      ctl.boost = this.player.boost >= 0.95 && Math.abs(this.player.speed) > 400;
+      return ctl;
     }
     var input = this.input;
     return {
@@ -296,6 +339,7 @@
       throttle: input.throttle(),
       brake: input.brake(),
       drift: input.driftHeld() || input.pressed('Space', now),
+      boost: input.boostPressed(now),
     };
   };
 
@@ -352,28 +396,58 @@
     this.player.topSpeed = global.EmberPhysics.TOP_SPEED * (newLap >= 4 ? 0.94 : 1);
   };
 
-  Game.prototype.finishRace = function () {
+  // A hard hit on a tyre wall at speed spins the car: one of three lives.
+  // The third spin wrecks the car and ends the race.
+  Game.prototype.startSpin = function (now) {
+    var p = this.player;
+    if (p.spinning || this.phase !== 'racing') return;
+    p.spinsLeft -= 1;
+    if (p.spinsLeft <= 0) {
+      p.spinsLeft = 0;
+      this.finishRace(true);
+      return;
+    }
+    p.spinning = true;
+    p.spinUntil = now + 900;
+    this.shake = Math.max(this.shake, 12);
+    this.audio.thud();
+    this.bannerText = 'SPIN!  ' + p.spinsLeft + (p.spinsLeft === 1 ? ' LIFE LEFT' : ' LIVES LEFT');
+    this.bannerSub = 'Tyre wall at speed — keep it on the asphalt.';
+    this.bannerUntil = performance.now() + 2200;
+  };
+
+  Game.prototype.finishRace = function (wrecked) {
     this.phase = 'finished';
+    this.wrecked = !!wrecked;
     this.player.finished = true;
     this.player.finishTime = this.raceTime;
     this.totalTimeValue = this.raceTime;
-    this.audio.finishFanfare();
+    if (!wrecked) this.audio.finishFanfare();
+    else this.audio.thud();
     this.audio.setEngine(0, false);
     this.audio.setSkid(0);
     var all = this.rivals.concat([this.player]);
     var self = this;
-    all.forEach(function (car) {
-      if (!car.finished) {
-        // Estimate a rival's finish from its gap behind the player.
-        var gapSamples = self.player.span - car.span;
-        var gapSeconds = Math.max(0.4, (gapSamples / self.track.points.length) * self.track.length / Math.max(200, car.speed));
-        car.finishTime = self.raceTime + gapSeconds;
-      }
-    });
-    all.sort(function (a, b) { return a.finishTime - b.finishTime; });
-    this.standings = all.map(function (car, i) {
-      return { pos: i + 1, name: car.name + ' — ' + car.colorName(), time: car.finishTime, me: car === self.player };
-    });
+    if (wrecked) {
+      // Wrecked: standings by progress on the road, not by finish time.
+      all.sort(function (a, b) { return b.span - a.span; });
+      this.standings = all.map(function (car, i) {
+        return { pos: i + 1, name: car.name + ' — ' + car.colorName(), time: self.raceTime, me: car === self.player };
+      });
+    } else {
+      all.forEach(function (car) {
+        if (!car.finished) {
+          // Estimate a rival's finish from its gap behind the player.
+          var gapSamples = self.player.span - car.span;
+          var gapSeconds = Math.max(0.4, (gapSamples / self.track.points.length) * self.track.length / Math.max(200, car.speed));
+          car.finishTime = self.raceTime + gapSeconds;
+        }
+      });
+      all.sort(function (a, b) { return a.finishTime - b.finishTime; });
+      this.standings = all.map(function (car, i) {
+        return { pos: i + 1, name: car.name + ' — ' + car.colorName(), time: car.finishTime, me: car === self.player };
+      });
+    }
     this.position = this.standings.findIndex(function (r) { return r.me; }) + 1;
   };
 
@@ -427,7 +501,36 @@
 
     // --- racing ---
     this.raceTime += dt;
-    var ctl = this.playerControl(now);
+
+    // Slipstream: a rival directly ahead within ~170 px, on our line,
+    // gives a visible +8% top-speed bonus (legible catch-up, no hidden
+    // rubber-band). The HUD and a draft wake behind the rival show it.
+    var slip = null;
+    var sfx = Math.cos(this.player.angle);
+    var sfy = Math.sin(this.player.angle);
+    for (var ri = 0; ri < this.rivals.length; ri++) {
+      var rv = this.rivals[ri];
+      var sdx = rv.x - this.player.x;
+      var sdy = rv.y - this.player.y;
+      var sfwd = sdx * sfx + sdy * sfy;
+      var slat = sdx * -sfy + sdy * sfx;
+      if (sfwd > 20 && sfwd < 170 && Math.abs(slat) < 48) { slip = rv; break; }
+    }
+    this.player.slipstream = !!slip;
+    this.player.slipTarget = slip;
+
+    // A spin locks the wheel for 0.9 s: the car pirouettes, speed bleeds
+    // off, rivals keep racing. The race clock keeps running.
+    var spinning = this.player.spinning && now < this.player.spinUntil;
+    if (this.player.spinning && !spinning) this.player.spinning = false;
+    var ctl;
+    if (spinning) {
+      this.player.angle += 9 * dt;
+      this.player.speed *= Math.max(0, 1 - 2.2 * dt);
+      ctl = { steer: 0, throttle: false, brake: false, drift: false, boost: false };
+    } else {
+      ctl = this.playerControl(now);
+    }
 
     // Oil slicks cut steering grip for a moment.
     var oily = this.player.oilUntil && now < this.player.oilUntil;
@@ -439,6 +542,19 @@
     if (events.drifted) {
       this.addSkid(this.player);
       this.spawnDust(this.player, '#cfc8bd', 2);
+    }
+    if (events.boosted) {
+      this.audio.boostWhoosh();
+      this.spawnSparks(this.player);
+    }
+    if (this.player.boosting) this.spawnFlames(this.player);
+    if (this.player.slipstream && Math.random() < 0.6) this.spawnDraft(this.player);
+    // Meter-full chime, once per fill.
+    if (this.player.boost >= 1 && !this._boostFull) {
+      this._boostFull = true;
+      this.audio.boostReady();
+    } else if (this.player.boost < 0.95) {
+      this._boostFull = false;
     }
     if (this.player.offroad && Math.abs(this.player.speed) > 120) {
       this.spawnDust(this.player, '#8a7a4a', 1);
@@ -517,10 +633,16 @@
       var dy = this.player.y - ob.y;
       var d2 = dx * dx + dy * dy;
       if (ob.kind === 'tyres') {
+        var hitSpeed = Math.abs(this.player.speed);
         if (global.EmberPhysics.collideBarrier(this.player, ob)) {
-          this.audio.thud();
-          this.shake = Math.max(this.shake, 10);
-          this.spawnSparks(this.player);
+          if (hitSpeed > 280 && !this.player.spinning) {
+            // Hard hit on a tyre wall at speed: one of three lives.
+            this.startSpin(now);
+          } else {
+            this.audio.thud();
+            this.shake = Math.max(this.shake, 10);
+            this.spawnSparks(this.player);
+          }
         }
         this.rivals.forEach(function (rival) {
           global.EmberPhysics.collideBarrier(rival, ob);
@@ -648,6 +770,12 @@
       totalTime: function () { return game.totalTime(); },
       start: function () { game.startRace(); },
       setAutopilot: function (on) { game.autopilot = !!on; },
+      boost: function () { return game.player.boost; },
+      boosting: function () { return !!game.player.boosting; },
+      spins: function () { return game.player.spinsLeft; },
+      slipstream: function () { return !!game.player.slipstream; },
+      wrecked: function () { return !!game.wrecked; },
+      speed: function () { return game.player.speed; },
     };
     global.requestAnimationFrame(function (t) { game.frame(t); });
     return game;

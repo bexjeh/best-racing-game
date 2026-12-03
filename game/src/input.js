@@ -98,5 +98,15 @@
     return !!this.keys.Space;
   };
 
+  // Boost is a buffered press (SHIFT or B): a tap just before the
+  // straight still spends the meter.
+  Input.prototype.boostHeld = function () {
+    return !!(this.keys.ShiftLeft || this.keys.ShiftRight || this.keys.KeyB);
+  };
+
+  Input.prototype.boostPressed = function (now) {
+    return this.pressed('ShiftLeft', now) || this.pressed('ShiftRight', now) || this.pressed('KeyB', now);
+  };
+
   global.EmberInput = { Input: Input };
 })(typeof window !== 'undefined' ? window : globalThis);

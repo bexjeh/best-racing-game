@@ -8,9 +8,9 @@
 ## The race
 
 - **One big circuit, five phases.** A hand-shaped loop with a hairpin, a chicane and a long downhill straight. Each lap changes the race: oil slicks appear, tyre stacks guard the corners, rain cuts grip, the light shifts from clear skies to sunset — and the rivals get faster every lap.
-- **Real driving feel.** Gradual acceleration and braking (never instant), speed-sensitive steering, drift on SPACE with dust, skid marks and a scrape sound, off-track drag and rumble, and a camera that smooth-lerps ahead of the car with a speed-line rush at full throttle.
-- **A field that stays close.** Three rivals (Vex, Mara, Ivo) with their own pace, racing lines and rubber-banding, plus overtaking AI that steers around slower cars instead of ramming them. Playtested autopilot finishes are decided by about a second.
-- **Complete HUD.** Lap counter, position, speed in km/h with a speed bar, lap time, total time, best lap, and a live minimap of the whole circuit.
+- **Real driving feel.** Gradual acceleration and braking (never instant), speed-sensitive steering, drift on SPACE with dust, skid marks and a scrape sound, off-track drag and rumble, and a camera that smooth-lerps ahead of the car and pulls back (FOV stretch) as speed rises, with motion-aligned speed lines and striped roadside posts so a still frame reads fast. Drifting charges a boost meter; SHIFT spends it for a 35% top-speed surge with flames and a whoosh. Three spins on the tyre walls and the car is wrecked.
+- **A field that stays close.** Three rivals (Vex, Mara, Ivo) with their own pace, racing lines and overtaking AI that steers around slower cars instead of ramming them. No hidden rubber-band: catch-up is visible and earned — draft a rival and the slipstream bonus (+8% top speed) shows on the HUD with a draft wake behind the car ahead. Playtested autopilot finishes are decided by about a second.
+- **Complete HUD.** Lap counter, position, speed in km/h with a speed bar, boost meter (mid-fill in the heat of the race), spins left, slipstream indicator, lap time, total time, best lap, and a live minimap of the whole circuit.
 - **Start and finish that mean something.** A 3-2-1-GO countdown on the grid by the checkered line, lap chimes, a results table with the full standings, and one-click race again.
 - **Synthesised sound.** Engine hum that follows speed, skid noise, collision thuds, countdown beeps and a finish fanfare — all WebAudio oscillators, no audio files.
 
@@ -21,7 +21,8 @@
 | W / ↑ | Accelerate |
 | S / ↓ | Brake / reverse |
 | A D / ← → | Steer |
-| SPACE | Drift |
+| SPACE | Drift (charges the boost meter) |
+| SHIFT / B | Spend boost (+35% top speed while it burns) |
 | R | Restart race |
 | M | Mute |
 | Mouse | Click START RACE / RACE AGAIN |

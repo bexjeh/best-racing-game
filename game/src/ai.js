@@ -103,14 +103,12 @@
     };
   }
 
-  // Rubber-band pace: rivals gain a little when far behind, lose a little
-  // when far ahead, so the field stays close for the whole race.
+  // Pace is flat: base pace plus a fixed gain per lap. There is NO hidden
+  // rubber-band in this game — rivals never speed up or slow down because
+  // of the gap. Catch-up is visible and earned: draft a rival and the
+  // slipstream bonus (+8% top speed, shown on the HUD) does the work.
   function paceFor(rival, player, lap) {
-    var gap = player.progress - rival.progress + (player.lap - rival.lap) * 100000;
-    var base = rival.basePace + (lap - 1) * rival.lapGain;
-    if (gap > 900) base *= 1.06;
-    else if (gap < -900) base *= 0.96;
-    return base;
+    return rival.basePace + (lap - 1) * rival.lapGain;
   }
 
   function makeRival(opts) {
